@@ -30,7 +30,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -39,7 +38,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -74,10 +72,13 @@ fun ChronoAppScreen(
     var placeName by remember { mutableStateOf("Центральная часть города") }
     var isLocating by remember { mutableStateOf(false) }
 
-    // Монетизация и реклама
+    // Монетизация, реклама и суточный лимит только на тяжёлую перерисовку
     var isProSubscribed by remember { mutableStateOf(false) }
     var proCredits by remember { mutableIntStateOf(40) }
+    val maxDailyDeepAds = 2
+    var usedDailyDeepAds by remember { mutableIntStateOf(0) }
     var adDialogState by remember { mutableStateOf<AdProgressState?>(null) }
+    var limitReachedMessage by remember { mutableStateOf<String?>(null) }
     var showPaywallDialog by remember { mutableStateOf(false) }
 
     // Отчёт и фото
@@ -161,13 +162,25 @@ fun ChronoAppScreen(
         val activeYear = if (useEraMode) selectedEra.defaultYear else selectedYear
 
         if (isProSubscribed) {
-            if (tier == GenerationTier.DEEP_RECONSTRUCT && proCredits > 0) {
+            if (tier == GenerationTier.DEEP_RECONSTRUCT) {
+                if (proCredits <= 0) {
+                    limitReachedMessage = "Месячные PRO-кредиты перерисовки закончились. Докупите пакет или пользуйтесь безлимитной лёгкой генерацией."
+                    return
+                }
                 proCredits -= 1
             }
             generatedBitmap = LocalRetroEngine.applyEraAtmosphere(
                 src, activeYear, deepMode = (tier == GenerationTier.DEEP_RECONSTRUCT)
             )
             sliderPosition = 0.5f
+            return
+        }
+
+        // Локальная лёгкая генерация — безлимитно за 1 рекламу;
+        // Тяжёлая GPU-перерисовка — строгий суточный лимит 2 раза в день за 2 рекламы
+        if (tier == GenerationTier.DEEP_RECONSTRUCT && usedDailyDeepAds >= maxDailyDeepAds) {
+            limitReachedMessage = "Дневной лимит тяжёлых ИИ-перерисовок ($maxDailyDeepAds из $maxDailyDeepAds) на сегодня исчерпан. " +
+                "Вы можете продолжать безлимитно делать лёгкую ретро-генерацию за 1 рекламу или подключить PRO (40 перерисовок/мес без рекламы)."
             return
         }
 
@@ -185,6 +198,10 @@ fun ChronoAppScreen(
                 delay(2200) // Имитация Rewarded Video SDK (РСЯ / AppLovin)
             }
             adDialogState = null
+            if (tier == GenerationTier.DEEP_RECONSTRUCT) {
+                usedDailyDeepAds += 1
+            }
+
             generatedBitmap = LocalRetroEngine.applyEraAtmosphere(
                 src, activeYear, deepMode = (tier == GenerationTier.DEEP_RECONSTRUCT)
             )
@@ -330,7 +347,6 @@ fun ChronoAppScreen(
                     }
 
                     if (!useEraMode) {
-                        // Барабан выбора точного года
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
@@ -368,7 +384,6 @@ fun ChronoAppScreen(
                             valueRange = 1700f..2025f
                         )
                     } else {
-                        // Выбор исторического периода для ранних времён
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(AvailableEras) { era ->
                                 val isSel = selectedEra.id == era.id
@@ -408,7 +423,6 @@ fun ChronoAppScreen(
                         }
                     }
 
-                    // Кнопка бесплатного поиска исторической справки
                     Button(
                         onClick = {
                             currentReport = buildHistoricalReport()
@@ -522,7 +536,9 @@ fun ChronoAppScreen(
                             }
                         }
 
-                        // Две кнопки монетизации: 1 реклама vs 2 рекламы
+                        // Две кнопки монетизации: безлимитная локальная за 1 рекламу vs лимитированная тяжёлая за 2 рекламы
+                        val deepLeft = (maxDailyDeepAds - usedDailyDeepAds).coerceAtLeast(0)
+
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { triggerGeneration(GenerationTier.LIGHT_LOCAL) },
@@ -534,9 +550,9 @@ fun ChronoAppScreen(
                                 Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    if (isProSubscribed) "Лёгкая генерация (Без рекламы)"
-                                    else "Лёгкая генерация • За 1 рекламу",
-                                    fontSize = 13.sp,
+                                    if (isProSubscribed) "Лёгкая генерация (Безлимит • Без рекламы)"
+                                    else "Лёгкая генерация • За 1 рекламу (Безлимит)",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -548,9 +564,9 @@ fun ChronoAppScreen(
                                 Icon(Icons.Default.Landscape, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    if (isProSubscribed) "Перерисовка эпохи Pro (1 кредит)"
-                                    else "Полная перерисовка места • За 2 рекламы",
-                                    fontSize = 13.sp,
+                                    if (isProSubscribed) "Перерисовка эпохи Pro ($proCredits кр.)"
+                                    else "Полная перерисовка • 2 рекламы (осталось $deepLeft/$maxDailyDeepAds)",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -613,6 +629,28 @@ fun ChronoAppScreen(
                 }
             },
             confirmButton = {}
+        )
+    }
+
+    // Диалог достижения дневного лимита тяжёлых перерисовок
+    limitReachedMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { limitReachedMessage = null },
+            title = { Text("Дневной лимит исчерпан", fontWeight = FontWeight.Bold) },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(onClick = {
+                    limitReachedMessage = null
+                    showPaywallDialog = true
+                }) {
+                    Text("Открыть PRO")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { limitReachedMessage = null }) {
+                    Text("Понятно")
+                }
+            }
         )
     }
 
